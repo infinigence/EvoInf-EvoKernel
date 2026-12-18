@@ -26,10 +26,12 @@ one `AccelBackend` subclass; the rest of the scheduler never calls a vendor CLI 
 | `hygon` | Hygon DCU | `hy-smi` | `HIP_VISIBLE_DEVICES` | static tests only |
 | `moore` | Moore Threads | `mthreads-gmi` | `MUSA_VISIBLE_DEVICES` | static tests only |
 | `metax` | MetaX | `mx-smi` | `CUDA_VISIBLE_DEVICES` (MACA) | static tests only |
+| `gcu` | Enflame GCU | `efsmi` | `ENFLAME_VISIBLE_DEVICES` | static tests only |
 
 The non-NVIDIA backends parse the vendors' documented table/CSV output and emit the
 documented container flags (Ascend docker runtime devices, ROCm-style `/dev/kfd` + `/dev/dri`,
-the Moore Threads container runtime, MetaX device nodes). They are covered by
+the Moore Threads container runtime, MetaX device nodes, the Enflame container runtime).
+They are covered by
 `tests/test_accel.py` with recorded output, but **have not been run on hardware**: treat them
 as adapter stubs and verify the parsers and docker flags on a real machine first. Note that
 the evaluation stack itself (SOL-ExecBench, the images in `infra/`) targets CUDA; a non-NVIDIA
