@@ -132,6 +132,52 @@ def test_moore_and_metax_docker_args():
     assert "/dev/dri/card2" in A.MetaxBackend().docker_device_args(2)
 
 
+GCU_BOARD = """\
+| 0      Enflame S60          | 33.6.5            | 00:23:00.0  Disable       |
+| 38℃    LP1      94W / 300W  | 49120MiB  Disable | 0%          A807J405I.... |
+| 1      Enflame S60          | 33.6.5            | 00:24:00.0  Disable       |
+| 41℃    LP1     112W / 300W  | 49120MiB  Disable | 87%         A807J405J.... |
+"""
+
+GCU_MEM = "DEV ID 0\nDevice Mem Info\n  Total Size : 49120 MiB\n  Used Size : 6000 MiB\n  Free Size : 43120 MiB\n"
+
+
+def test_gcu_parse_board():
+    cards = A.EnflameBackend.parse_board(GCU_BOARD)
+    assert [(c.index, c.mem_total_mb, c.util_pct) for c in cards] == [
+        (0, 49120, 0), (1, 49120, 87)]
+    assert all(c.mem_used_mb == 0 for c in cards)
+    assert A.EnflameBackend.parse_board("") == []
+
+
+def test_gcu_parse_memory_used():
+    assert A.EnflameBackend.parse_memory_used(GCU_MEM) == 6000
+    assert A.EnflameBackend.parse_memory_used("Used Size: 2048MB\n") == 2048
+    assert A.EnflameBackend.parse_memory_used("") is None
+
+
+def test_gcu_query_uses_memory_used_not_utilization(monkeypatch):
+    def fake_run(cmd, timeout=30):
+        if "-d" in cmd:
+            return GCU_MEM if cmd[-1] == "0" else ""
+        return GCU_BOARD
+    monkeypatch.setattr(A, "_run", fake_run)
+    cards = A.EnflameBackend().query()
+    assert cards[0].mem_used_mb == 6000 and cards[0].occupied
+    assert cards[1].mem_used_mb == 0 and not cards[1].occupied
+    assert [c.index for c in cards] == [0, 1]
+
+
+def test_gcu_docker_args_and_env():
+    b = A.EnflameBackend()
+    args = b.docker_device_args(2)
+    assert "--runtime" in args and "enflame" in args
+    assert "ENFLAME_VISIBLE_DEVICES=2" in args
+    assert b.container_env(2) == {"ENFLAME_VISIBLE_DEVICES": "0"}
+    assert b.host_env(2) == {"ENFLAME_VISIBLE_DEVICES": "2"}
+    assert not b.verified
+
+
 # ---- describe() / query() go through _run, never raise ----
 
 @pytest.mark.parametrize("cls", list(A.BACKENDS.values()))
