@@ -13,7 +13,9 @@ prompt is organized, when to stop, whether to run concurrently, and what to pers
 from __future__ import annotations
 
 import abc
+import importlib.util
 import pathlib
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -204,6 +206,11 @@ class TaskHandle:
             kind=kind, rc=run.rc, duration_s=run.duration_s, agent=agent.name,
             output_path=run.output_path, tail=run.output[-600:], changed=changed,
         )
+        return self._record_round(n, agent, res)
+
+    def _record_round(self, n: int, agent: Agent, res: RoundResult, *,
+                      stopping: bool = False) -> RoundResult:
+        kind = res.kind
         with self._lock:
             self.rounds.append(res)
             agent.rounds += 1
@@ -233,13 +240,13 @@ class TaskHandle:
                 agent.driver.effort = agent.base_effort
         sizes = self.state_sizes()
         self.log(
-            f"round {n} done kind={kind} rc={run.rc} {run.duration_s:.0f}s changed={changed} "
+            f"round {n} done kind={kind} rc={res.rc} {res.duration_s:.0f}s changed={res.changed} "
             f"state_bytes={sizes} idle_streak={self.idle_streak}"
         )
         if restored is not None:
             self.log(f"agent={agent.name} recovered, effort restored to configured value "
                      f"{restored} -> {agent.base_effort}")
-        if kind == APIFAIL:
+        if kind == APIFAIL and not stopping:
             wait = backoff_seconds(agent.fail_streak)
             # Consecutive infra failures: back off + downgrade effort;
             # don't burn the whole budget on retries
@@ -269,7 +276,8 @@ class TaskHandle:
             "wall_secs": round(self.budget.elapsed, 1),
             "state_bytes": self.state_sizes(),
             "per_agent": {a.name: a.stats() for a in self.agents},
-            "head": vcs.head(self.submit_dir),
+            # A plain workspace under a Git checkout must not inherit its parent's HEAD.
+            "head": vcs.head(self.submit_dir) if (self.submit_dir / ".git").exists() else None,
         }
         res.update(extra or {})
         return res
@@ -321,6 +329,25 @@ class Flow(abc.ABC):
     @property
     def max_idle(self) -> int:
         return int(self.cfg.get("max_idle", 3))
+
+
+def load_flow(flow_name: str, cfg: Dict[str, Any]) -> Flow:
+    flow_dir = pathlib.Path(cfg.get("dir") or (util.repo_root() / "flows" / flow_name))
+    path = flow_dir / "flow.py"
+    if not path.exists():
+        raise FileNotFoundError(f"flow '{flow_name}' is missing {path}")
+    # replace / - . in the module name with _: importlib treats a dotted name as a package path
+    spec = importlib.util.spec_from_file_location(
+        "hiker_flow_" + re.sub(r"\W", "_", flow_name), path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    classes = [
+        v for v in vars(mod).values()
+        if isinstance(v, type) and issubclass(v, Flow) and v is not Flow
+    ]
+    if not classes:
+        raise TypeError(f"no Flow subclass in {path}")
+    return classes[0](cfg, flow_dir)
 
 
 def build_agents(specs: List[Dict[str, Any]], *,
