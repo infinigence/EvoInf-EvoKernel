@@ -15,6 +15,70 @@ accounting, logging and idle detection. The launcher writes `flow_result.json`.
 Start with the [single-agent loop](../flows/ralph_loop_variants/basic/flow.py)
 or try the [complete example](#5-writing-a-new-flow).
 
+## Embedding a serial flow
+
+Use `hiker.flow.embedded` when your application already owns the workspace,
+agent processes and evaluation. Install a checkout at your chosen revision
+with `uv pip install -e .` from the repository root. The wheel omits the
+top-level `flows/` directory. Embedded runs load the built-ins in that
+checkout and ignore `HIKER_ROOT`. They require no benchmark data or containers.
+
+This example exercises a relay with two idle turns and stops on the third.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from hiker.flow.embedded import Outcome, Turn, run_flow
+
+
+def observe(turn: Turn) -> Outcome:
+    print(turn.number, turn.role, turn.purpose, turn.timeout)
+    return Outcome(changed=False, stop=turn.number == 3)
+
+
+with TemporaryDirectory() as tmp:
+    report = run_flow(
+        "flame_chase_variants/basic",
+        workspace=Path(tmp),
+        run_dir=Path(tmp) / "run",
+        agents={"first": "model-a", "second": "model-b"},
+        budget_seconds=60,
+        run_round=observe,
+    )
+    assert report["exit_reason"] == "host_stop"
+```
+
+`agents` maps role names to display labels. The host selects the actual models.
+For preflight, `validate(name, agents)` checks the bindings and returns the
+resolved `Path` of the flow directory without executing the flow. Unsupported
+names, invalid bindings and missing flow sources raise `ValueError`.
+
+| Name | Roles |
+|---|---|
+| `ralph_loop_variants/basic` | `agent` |
+| `flame_chase_variants/basic` | Two or more roles in mapping order |
+| `predict_then_calibrate` | `large_model` writes and `small_model` advises on stalls |
+| `fix_across_workloads` | `small_model` plans and tunes, then `large_model` integrates |
+
+The SDK calls `run_round` synchronously. Add the task instructions to the
+role's `purpose`. Each turn shares the same `state_dir`. The flow creates
+empty `STATE.md` and `JOURNAL.md` files there for handoffs and preserves
+their contents between turns. The one-based `number` counts every turn, including
+advice. Each `timeout` is in seconds, capped at half the initial budget or
+the time remaining, whichever is shorter. A positive budget can start a
+turn even below the CLI's default 300-second minimum. The host must isolate
+the agent, enforce the deadline and reap processes before returning.
+
+Return `Outcome(changed=...)` based on the candidate alone. Exclude logs and
+handoff notes. Set `timed_out=True` for timeouts, or a nonzero `rc` for
+execution failures that require backoff. Set `stop=True` to record the
+turn and stop immediately. Callback exceptions propagate.
+
+Use a separate `run_dir` per attempt. Hiker appends to `logs/flow.log` there
+and returns the [flow summary](../DESIGN.md#52-flow-contract) as a dictionary.
+The host saves the summary and decides whether to accept the work.
+
 ## 1. Two inheritance chains plus one handle
 
 ```
@@ -57,7 +121,7 @@ class Flow(abc.ABC):
 
 ### 1.2 Dispatch: dynamic import plus a subclass scan, not a registry
 
-`load_flow()` in `src/hiker/orchestrator/launcher.py`:
+`load_flow()` in `src/hiker/flow/base.py`:
 
 ```python
 def load_flow(flow_name, cfg) -> Flow:
@@ -341,7 +405,7 @@ flow:
 **One switch controls both**, with no second path:
 
 ```python
-# launcher.load_flow
+# hiker.flow.base.load_flow
 flow_dir = pathlib.Path(cfg.get("dir") or (util.repo_root() / "flows" / flow_name))
 path     = flow_dir / "flow.py"               # <- exec_module
 return classes[0](cfg, flow_dir)              # <- stored as Flow.flow_dir

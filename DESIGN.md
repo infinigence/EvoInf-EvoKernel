@@ -262,6 +262,17 @@ provider is unreliable" - opposite remedies.
 For a flat official score, `exit_reason: "converged"` tells the gate to seal
 the task. Without a scored row, the no-score rules in section 5.4 still apply.
 
+#### Host-managed workspaces
+
+An application that already manages a workspace and evaluator can
+[embed a serial flow](docs/flow_abstraction.md#embedding-a-serial-flow).
+The same `Flow.run` chooses each role and the same SDK records the outcome,
+tracks idle rounds and applies failure backoff. The application runs one
+synchronous turn at a time. It owns isolation, the task instructions, the
+deadline, activity detection, handoff storage and acceptance. A host stop
+ends scheduling immediately after recording that turn. This entry point
+returns scheduling statistics and never invokes the benchmark launcher.
+
 ### 5.3 Concurrent writes and git
 
 Decision: **no file-level locking in the workspace.** In flows where agents

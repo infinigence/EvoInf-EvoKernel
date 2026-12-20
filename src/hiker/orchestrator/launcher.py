@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
-import importlib.util
 import os
 import pathlib
-import re
 import signal
 import time
 import traceback
@@ -27,7 +25,7 @@ from ..bench.adapters.sol_execbench import (
     custom_op,
 )
 from ..flow import vcs
-from ..flow.base import Flow, TaskHandle, build_agents
+from ..flow.base import TaskHandle, build_agents, load_flow
 from ..gpu_runner import policy as gpolicy, runner as gpu_runner
 from ..infra.container import ContainerManager
 from ..submit.broker import Broker
@@ -40,26 +38,6 @@ def _log(run_dir: pathlib.Path, msg: str) -> None:
     print(line, flush=True)
     with util.file_lock(run_dir / "launcher.log"), open(run_dir / "launcher.log", "a") as f:
         f.write(line + "\n")
-
-
-def load_flow(flow_name: str, cfg: Dict[str, Any]) -> Flow:
-    # flow_name may be a nested path (ralph_loop_variants/cute-only); used as-is for the dir
-    flow_dir = pathlib.Path(cfg.get("dir") or (util.repo_root() / "flows" / flow_name))
-    path = flow_dir / "flow.py"
-    if not path.exists():
-        raise FileNotFoundError(f"flow '{flow_name}' is missing {path}")
-    # replace / - . in the module name with _: importlib treats a dotted name as a package path
-    spec = importlib.util.spec_from_file_location(
-        "hiker_flow_" + re.sub(r"\W", "_", flow_name), path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    classes = [
-        v for v in vars(mod).values()
-        if isinstance(v, type) and issubclass(v, Flow) and v is not Flow
-    ]
-    if not classes:
-        raise TypeError(f"no Flow subclass in {path}")
-    return classes[0](cfg, flow_dir)
 
 
 class Launcher:
