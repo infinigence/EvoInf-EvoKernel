@@ -10,10 +10,17 @@ from a card vendor:
    (used by the ``direct`` backend).
 
 Each vendor implements :class:`AccelBackend`. Only :class:`NvidiaBackend` is
-exercised on real hardware; the others are written against the vendors' documented
-CLIs (``npu-smi``, ``hy-smi``, ``mthreads-gmi``, ``mx-smi``) and are covered by
-static tests that feed recorded output through the parsers. Treat them as adapter
-stubs: verify the parsers and docker flags on a real machine before relying on them.
+exercised on real hardware. The other backends are written against documented
+CLIs and covered by static tests that feed recorded output through the parsers:
+
+- Ascend: ``npu-smi``
+- Hygon DCU: ``hy-smi``
+- Moore Threads: ``mthreads-gmi``
+- MetaX: ``mx-smi``
+- Enflame GCU: ``efsmi``
+
+Treat these as adapter stubs: verify the parsers and docker flags on a real
+machine before relying on them.
 
 Selection order: ``HIKER_ACCEL=<name>`` if set (fail loudly on an unknown name),
 otherwise the first backend whose management CLI is on ``PATH`` and reports at
@@ -380,10 +387,70 @@ class MetaxBackend(_GmiTableBackend):
                 "--group-add", "video"]
 
 
+class EnflameBackend(AccelBackend):
+    name = "gcu"
+    vendor = "Enflame GCU"
+    cli = "efsmi"
+    visible_devices_env = "ENFLAME_VISIBLE_DEVICES"
+
+    _HEAD = re.compile(r"^\|\s*(\d+)\s+(.+?)\s*\|")
+    _BODY = re.compile(r"^\|.*?\|\s*(\d+)\s*MiB\b.*?\|\s*(\d+)\s*%")
+
+    @classmethod
+    def parse_board(cls, text: str) -> List[CardInfo]:
+        cards: List[CardInfo] = []
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            m = cls._HEAD.match(line)
+            if not m or i + 1 >= len(lines):
+                continue
+            b = cls._BODY.match(lines[i + 1])
+            if not b:
+                continue
+            total, util = int(b.group(1)), int(b.group(2))
+            cards.append(CardInfo(int(m.group(1)), total, 0, total, util))
+        return sorted(cards, key=lambda c: c.index)
+
+    @staticmethod
+    def parse_memory_used(text: str) -> Optional[int]:
+        m = re.search(r"Used Size\s*:\s*(\d+)\s*(?:MiB|MB)", text or "", re.I)
+        if m:
+            return int(m.group(1))
+        m = re.search(r"Used Size\s*:\s*(\d+)", text or "", re.I)
+        return int(m.group(1)) if m else None
+
+    @classmethod
+    def parse_model(cls, text: str) -> Optional[CardModel]:
+        cards = cls.parse_board(text)
+        names = [m.group(2).strip() for m in map(cls._HEAD.match, text.splitlines()) if m]
+        if not cards or not names:
+            return None
+        name = names[0]
+        model = name.split()[-1] if name.split() else name
+        return CardModel(name=name, arch=f"GCU-{model}",
+                         mem_gb=round(cards[0].mem_total_mb / 1024), count=len(cards))
+
+    def query(self) -> List[CardInfo]:
+        cards = self.parse_board(_run([self.cli]))
+        for c in cards:
+            used = self.parse_memory_used(
+                _run([self.cli, "-q", "-d", "MEMORY", "-i", str(c.index)]))
+            if used is not None:
+                c.mem_used_mb = used
+                c.mem_free_mb = max(0, c.mem_total_mb - used)
+        return cards
+
+    def describe(self) -> Optional[CardModel]:
+        return self.parse_model(_run([self.cli]))
+
+    def docker_device_args(self, index: int) -> List[str]:
+        return ["--runtime", "enflame", "-e", f"ENFLAME_VISIBLE_DEVICES={index}"]
+
+
 #: Registration order is the auto-detection order.
 BACKENDS: Dict[str, Type[AccelBackend]] = {
     b.name: b for b in (NvidiaBackend, AscendBackend, HygonDcuBackend,
-                        MooreThreadsBackend, MetaxBackend)
+                        MooreThreadsBackend, MetaxBackend, EnflameBackend)
 }
 
 _CACHED: Optional[AccelBackend] = None
