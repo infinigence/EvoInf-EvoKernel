@@ -483,3 +483,25 @@ def test_cli_registers_op_subcommands():
     from hiker.cli.main import build_parser
     a = build_parser().parse_args(["op", "add", "d", "--category", "X"])
     assert a.func is opcli.cmd_add and a.category == "X"
+
+
+def test_checkout_snapshot_preserves_measured_baseline(tmp_path, monkeypatch):
+    """Snapshot evaluation (precheck & broker) must inherit the frozen baseline_measured.csv
+    instead of re-measuring (or failing when baseline.py is masked in an agent container)."""
+    from hiker.flow import vcs
+    from hiker.submit.broker import checkout_snapshot
+
+    task = _custom_task(tmp_path, monkeypatch, n=2, baseline=True, eval_py=True)
+    C.write_measured(task, {1: (2.5, C.SRC_BASELINE), 2: (5.0, C.SRC_BASELINE)})
+    vcs.init_repo(task / "submit")
+    commit = vcs.commit_all(task / "submit", "seed")
+
+    snap = checkout_snapshot(task, commit)
+    assert C.read_measured(snap) == {1: (2.5, C.SRC_BASELINE), 2: (5.0, C.SRC_BASELINE)}
+
+    calls = []
+    monkeypatch.setattr(E.gpu, "gpu_run", _fake_gpu(calls, {"u0": 1.25, "u1": 2.5}))
+    res = E.SolExecBenchEvaluator(repo=tmp_path / "bench").evaluate(
+        snap, mode=E.MODE_FULL, out_dir=task / "evals" / "snap-eval")
+    assert len(calls) == 1  # no redundant prepare_baseline call
+    assert res.status == "ok" and res.score_mean == pytest.approx(2.0)

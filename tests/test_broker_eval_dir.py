@@ -87,3 +87,14 @@ def test_ab_unstable_is_a_ledger_column():
     # new columns go at the end (old CSVs are read by name): only columns added later may
     # follow it
     assert h[h.index("ab_unstable") + 1:] == ["metric", "speedup_vs_baseline_geomean"]
+
+
+def test_broker_start_stop_join_does_not_shadow_thread_stop(tmp_path):
+    """Python 3.12's Thread.join() invokes self._stop(); Broker must not shadow it."""
+    from hiker.submit.broker import Broker
+
+    brk = Broker(tmp_path, poll=0.05)
+    brk.start()
+    brk.stop()
+    brk.join(timeout=5)
+    assert not brk.is_alive()

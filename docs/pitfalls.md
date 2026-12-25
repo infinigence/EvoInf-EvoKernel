@@ -286,6 +286,22 @@ get root + `SYS_ADMIN` (`runner._purpose_args()`); evaluations never do.
 `prepare_task` time (`provider.detect_gpu()`, "unknown" rather than a guess); SPEC.md and the
 manifest are rewritten on every `hiker run`. Tests must monkeypatch `detect_gpu`.
 
+**MetaX MACA sglang images keep PyTorch in `/opt/conda/bin` off the non-login `PATH`, and run as root.**
+- Symptom 1: `python3 eval.py` inside a short-lived `docker create` container fails with
+  `ModuleNotFoundError: No module named 'torch'` because `/usr/bin/python3` shadows
+  `/opt/conda/bin/python3`.
+- Symptom 2: `mx-smi` exposes all `/dev/dri` nodes (including non-GPU onboard VGA such as
+  `card1`), so remapping `CUDA_VISIBLE_DEVICES` to `"0"` in `runner.build_docker_cmd()` pins
+  every lease to physical GPU 0.
+- Symptom 3: running `eval.py` in a root-user stock vendor image writes root-owned
+  `__pycache__/*.pyc` files inside broker snapshot dirs (`.snap-*`), causing host `rm -rf`
+  warnings.
+- Handled by: `MetaxBackend.container_env(index)` preserves `CUDA_VISIBLE_DEVICES=str(index)`;
+  `ops/Custom/metax_rmsnorm/eval.py` sets `sys.dont_write_bytecode = True` and re-execs
+  `/opt/conda/bin/python3` when `torch` is not importable; `torch.utils.cpp_extension.load_inline`
+  needs `ninja` (absent in stock sglang images), whereas invoking `/opt/maca/mxgpu_llvm/bin/mxcc`
+  directly to build a `.so` loaded via `ctypes` compiles cleanly under `--network none`.
+
 ## 5. Profiling artifacts and disk
 
 **Every codex run re-downloads a ~205MB plugin catalogue.** On startup the codex CLI

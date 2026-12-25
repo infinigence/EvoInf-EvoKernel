@@ -367,17 +367,83 @@ class MooreThreadsBackend(_GmiTableBackend):
         return ["--runtime", "mthreads", "-e", f"MTHREADS_VISIBLE_DEVICES={index}"]
 
 
-class MetaxBackend(_GmiTableBackend):
+class MetaxBackend(AccelBackend):
     """MetaX GPU (``mx-smi``; MACA software stack)."""
 
     name = "metax"
     vendor = "MetaX"
     cli = "mx-smi"
     visible_devices_env = "CUDA_VISIBLE_DEVICES"   # MACA keeps the CUDA-compatible name
+    verified = True
+
+    # Real `mx-smi` (v2.3.x) prints two lines per card:
+    # | 0    MetaX C500X | 0           Off | 0000:08:00.0        | 0%          Disabled |
+    # | 66W / 350W       | 34C          P0 | 876/65536 MiB       | Available            |
+    _HEAD = re.compile(
+        r"^\|\s*\d+\s+(.+?)\s*\|\s*(\d+)\s+\S+\s*\|\s*[0-9A-Fa-f:.]+\s*\|\s*(\d+)\s*%"
+    )
+    _BODY = re.compile(r"^\|.*?\|\s*(\d+)\s*(?:MiB\s*)?/\s*(\d+)\s*MiB\b")
+    # Process table row:
+    # |  0                  4182995         sglang::schedul              60300          |
+    _PROC = re.compile(r"^\|\s*(\d+)\s+\d+\s+\S+\s+\d+\s*\|")
+
+    @classmethod
+    def parse_board(cls, text: str) -> List[CardInfo]:
+        cards: Dict[int, CardInfo] = {}
+        lines = text.splitlines()
+        in_procs = False
+        for i, line in enumerate(lines):
+            if re.match(r"^\|\s*Process\s*:", line):
+                in_procs = True
+                continue
+            if in_procs:
+                pm = cls._PROC.match(line)
+                if pm:
+                    idx = int(pm.group(1))
+                    if idx in cards:
+                        cards[idx].n_procs += 1
+                continue
+            m = cls._HEAD.match(line)
+            if not m or i + 1 >= len(lines):
+                continue
+            b = cls._BODY.match(lines[i + 1])
+            if not b:
+                continue
+            idx = int(m.group(2))
+            util = int(m.group(3))
+            used, total = int(b.group(1)), int(b.group(2))
+            cards[idx] = CardInfo(idx, max(0, total - used), used, total, util)
+        return [cards[i] for i in sorted(cards)]
+
+    @classmethod
+    def parse_model(cls, text: str) -> Optional[CardModel]:
+        cards = cls.parse_board(text)
+        names = [m.group(1).strip() for m in map(cls._HEAD.match, text.splitlines()) if m]
+        if not cards or not names:
+            return None
+        name = names[0]
+        parts = name.split()
+        arch = f"MACA-{parts[-1]}" if len(parts) > 1 else "MACA"
+        return CardModel(name=name, arch=arch,
+                         mem_gb=round(cards[0].mem_total_mb / 1024), count=len(cards))
+
+    def query(self) -> List[CardInfo]:
+        return self.parse_board(_run([self.cli]))
+
+    def describe(self) -> Optional[CardModel]:
+        return self.parse_model(_run([self.cli]))
 
     def docker_device_args(self, index: int) -> List[str]:
-        return ["--device", "/dev/mxcd", "--device", f"/dev/dri/card{index}",
-                "--group-add", "video"]
+        # Expose /dev/mxcd + /dev/dri: host /dev/dri/card* numbering can include
+        # non-MetaX VGA devices (e.g. BMC card1), so per-card isolation relies on
+        # CUDA_VISIBLE_DEVICES passed via container_env().
+        return ["--device", "/dev/mxcd", "--device", "/dev/dri",
+                "--group-add", "video", "--security-opt", "seccomp=unconfined"]
+
+    def container_env(self, index: int) -> Dict[str, str]:
+        # All /dev/dri nodes are mounted in the container, so preserve the host GPU
+        # index instead of remapping to 0.
+        return {self.visible_devices_env: str(index)}
 
 
 #: Registration order is the auto-detection order.
