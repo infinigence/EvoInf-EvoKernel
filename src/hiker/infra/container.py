@@ -83,7 +83,7 @@ import pathlib
 import subprocess
 from typing import Dict, List, Optional
 
-from ..gpu_runner import runner as _runner
+from ..gpu_runner import accel, runner as _runner
 from ..submit import outbox as _outbox, queue as _queue
 
 #: Agent workspace container = agent image (CuTe DSL 4.6.3 + IKET), the same one used for
@@ -96,11 +96,18 @@ DEFAULT_IMAGE = _runner.DEFAULT_AGENT_IMAGE
 # <run>/.agent-home/claude/, which *is* the container's /root/.claude.
 # Everything else (onboarding marker /root/.claude.json, hiker shim, dependencies) is baked
 # into the image.
+# Write the hiker shim unless one is already on PATH. Non-root agent images whose
+# /usr/local/bin is not writable by the default user cannot lay it down in _SETUP;
+# create() then retries this as root.
+_HIKER_SHIM = (
+    "if ! command -v hiker >/dev/null 2>&1; then "
+    "printf '#!/bin/bash\nexec python3 -m hiker.cli.main \"$@\"\n' "
+    "> /usr/local/bin/hiker && chmod +x /usr/local/bin/hiker; fi; true"
+)
 _SETUP = (
     "mkdir -p /root/.claude/skills /root/.claude/projects "
     "/root/.codex /root/.codex/skills "
-    "/root/.gemini/antigravity-cli/skills; "
-    "true"
+    "/root/.gemini/antigravity-cli/skills; " + _HIKER_SHIM
 )
 
 # In-repo claude settings skeleton: a template modelled on the host ~/.claude/settings.json
@@ -236,18 +243,33 @@ def build_run_argv(
     runs_mask = home / "mask-runs"  # empty dir masking $LAB/runs to hide other runs
     memory_mask = home / "mask-shared-memory"  # empty dir masking repo-root shared memory when off
     ops_mask = home / "mask-ops"  # empty dir masking $LAB/ops (custom ops' baseline.py)
+    backend = accel.detect()
+    has_bench = bench_repo.is_dir()
 
     argv: List[str] = [
         "docker", "run", "-d", "--name", name, "--ipc=host",
         "--ulimit", "memlock=-1", "--ulimit", "stack=67108864",
+    ]
+    rt = os.environ.get("HIKER_AGENT_RUNTIME") or backend.agent_runtime
+    if rt:
+        argv += ["--runtime", rt]
+    dns = os.environ.get("HIKER_AGENT_DNS", "")
+    if dns:
+        argv += ["--dns", dns]
+    if has_bench:
         # The eval image entrypoint hard-fails without this variable, even though this
         # container never touches the GPU
-        "-e", "FLASHINFER_TRACE_DIR=/sol-execbench/data/flashinfer-trace",
+        argv += ["-e", "FLASHINFER_TRACE_DIR=/sol-execbench/data/flashinfer-trace"]
+    argv += [
         "-e", f"HIKER_ROOT={lab}",
         "-e", f"HIKER_BENCH_REPO={bench_repo}",
         "-e", "HIKER_GPU_SOCKET=/var/run/hiker/gpu.sock",
         "-e", f"PYTHONPATH={lab}/src",
     ]
+    if backend.name != "nvidia":
+        # the hiker CLI inside the agent container needs the card vendor (images,
+        # profilers, visible-device variable); NVIDIA is the detection fallback
+        argv += ["-e", f"HIKER_ACCEL={backend.name}"]
     if proxy:
         # When the host can only reach the internet through a proxy, claude / codex in the
         # agent container must use it too to reach the model endpoint. Only env vars are
@@ -261,8 +283,13 @@ def build_run_argv(
     argv += [
         # Code and benchmark repo are read-only
         "-v", f"{lab}:{lab}:ro",
-        "-v", f"{bench_repo}:{bench_repo}:ro",
-        "-v", f"{bench_repo}:/sol-execbench:ro",
+    ]
+    if has_bench:
+        argv += [
+            "-v", f"{bench_repo}:{bench_repo}:ro",
+            "-v", f"{bench_repo}:/sol-execbench:ro",
+        ]
+    argv += [
         # Hide other runs: mask all of runs/ with an empty dir, then mount this run's dir back
         # (writable). The mask must be writable, otherwise docker cannot create the sub-mount
         # point for this run's dir inside it. Anything written into the mask lands in this
@@ -460,6 +487,13 @@ class ContainerManager:
         if setup.returncode != 0:
             self._log(f"container {self.name} runtime patch exited non-zero: "
                       f"{setup.stderr.strip()[:200]}")
+        # A non-root image default user cannot write /usr/local/bin; lay the shim down
+        # as root if the first pass left no hiker on PATH.
+        check = self._run(["docker", "exec", self.name, "bash", "-c",
+                           "command -v hiker >/dev/null 2>&1"])
+        if check.returncode != 0:
+            self._run(["docker", "exec", "-u", "0:0", self.name, "bash", "-lc",
+                       _HIKER_SHIM])
         memory = (f"on -> {SHARED_MEMORY_TARGET} (claude only)" if self.memory_sharing
                   else "off")
         self._log(f"agent container created {self.name} (image={self.image}, "
