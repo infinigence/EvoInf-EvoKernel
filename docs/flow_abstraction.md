@@ -79,6 +79,25 @@ Use a separate `run_dir` per attempt. Hiker appends to `logs/flow.log` there
 and returns the [flow summary](../DESIGN.md#52-flow-contract) as a dictionary.
 The host saves the summary and decides whether to accept the work.
 
+### Run a Metal task in a host workspace
+
+[EvoEngine's Hiker worker](https://github.com/infinigence/EvoInf-EvoEngine/pull/41)
+uses this API to schedule Codex turns. For a single-agent task, pass
+`ralph_loop_variants/basic` and bind the `agent` role. The host owns the
+Metal device lock and runs the evaluator. Leave `HIKER_ACCEL` unset.
+The embedded path never starts `hiker-gpud` or calls the accelerator registry.
+
+For example, to compare two BF16 RMSNorm implementations on Apple silicon,
+capture the inputs and weights once. Have the host check each candidate
+against the same higher-precision reference and synchronize Metal before
+stopping the timer. Keep the measurements beside the candidate revision.
+
+Report `changed=True` when the candidate source changes. A new measurement
+or journal entry alone leaves the turn idle. The basic loop stops after
+three consecutive idle turns. Return `stop=True` as soon as the host has a
+complete handoff. A `host_stop` result records who stopped the loop.
+The host still has to verify the candidate.
+
 ## 1. Two inheritance chains plus one handle
 
 ```
