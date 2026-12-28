@@ -107,7 +107,7 @@ def test_hygon_docker_args():
     assert "/dev/kfd" in args and "HIP_VISIBLE_DEVICES=1" in args
 
 
-# ---- Moore Threads / MetaX (nvidia-smi-like tables) ----
+# ---- Moore Threads (nvidia-smi-like table) ----
 
 GMI_TABLE = """\
 +-----------------------------------------------------------------------------+
@@ -119,17 +119,108 @@ GMI_TABLE = """\
 """
 
 
-@pytest.mark.parametrize("cls", [A.MooreThreadsBackend, A.MetaxBackend])
-def test_gmi_table_parsers(cls):
-    cards = cls.parse_table(GMI_TABLE)
+def test_moore_table_parser():
+    cards = A.MooreThreadsBackend.parse_table(GMI_TABLE)
     assert [(c.index, c.mem_used_mb, c.mem_total_mb, c.util_pct) for c in cards] == [
         (0, 1024, 49152, 3), (1, 0, 49152, 0)]
-    assert cls.parse_names(GMI_TABLE) == ["MTT S4000", "MTT S4000"]
+    assert A.MooreThreadsBackend.parse_names(GMI_TABLE) == ["MTT S4000", "MTT S4000"]
 
 
-def test_moore_and_metax_docker_args():
+def test_moore_docker_args():
     assert "MTHREADS_VISIBLE_DEVICES=2" in A.MooreThreadsBackend().docker_device_args(2)
-    assert "/dev/dri/card2" in A.MetaxBackend().docker_device_args(2)
+
+
+# ---- MetaX C500X (recorded mx-smi v2.3.4 two-line board + process table) ----
+
+MX_SMI_IDLE = """\
+mx-smi  version: 2.3.4
+
+Attached GPUs                                     : 8
+[LogService] File logging is disabled due to failure on creating directory "/sw_home/u/mxlog/"
++---------------------------------------------------------------------------------+
+| MX-SMI 2.3.4                       Kernel Mode Driver Version: 3.10.33          |
+| MACA Version: 3.9.1.6              BIOS Version: 1.30.1.0                       |
+|------------------+-----------------+---------------------+----------------------|
+| Board       Name | GPU   Persist-M | Bus-id              | GPU-Util      sGPU-M |
+| Pwr:Usage/Cap    | Temp       Perf | Memory-Usage        | GPU-State            |
+|==================+=================+=====================+======================|
+| 0    MetaX C500X | 0           Off | 0000:08:00.0        | 0%          Disabled |
+| 66W / 350W       | 34C          P0 | 876/65536 MiB       | Available            |
++------------------+-----------------+---------------------+----------------------+
+| 1    MetaX C500X | 1           Off | 0000:09:00.0        | 0%          Disabled |
+| 63W / 350W       | 34C          P0 | 876/65536 MiB       | Available            |
++------------------+-----------------+---------------------+----------------------+
+
++---------------------------------------------------------------------------------+
+| Process:                                                                        |
+|  GPU                    PID         Process Name                 GPU Memory     |
+|                                                                  Usage(MiB)     |
+|=================================================================================|
+|  no process found                                                               |
++---------------------------------------------------------------------------------+
+"""
+
+MX_SMI_BUSY = """\
++---------------------------------------------------------------------------------+
+| 0    MetaX C500X | 0           Off | 0000:08:00.0        | 72%         Disabled |
+| 168W / 350W      | 44C          P9 | 61216/65536 MiB     | Available            |
++------------------+-----------------+---------------------+----------------------+
+| 1    MetaX C500X | 1           Off | 0000:09:00.0        | 0%          Disabled |
+| 63W / 350W       | 34C          P0 | 876/65536 MiB       | Available            |
++------------------+-----------------+---------------------+----------------------+
+| Process:                                                                        |
+|  GPU                    PID         Process Name                 GPU Memory     |
+|                                                                  Usage(MiB)     |
+|=================================================================================|
+|  0                  4182995         sglang::schedul              60300          |
++---------------------------------------------------------------------------------+
+"""
+
+
+def test_metax_parse_board_idle_and_busy():
+    idle = A.MetaxBackend.parse_board(MX_SMI_IDLE)
+    assert [(c.index, c.mem_used_mb, c.mem_total_mb, c.mem_free_mb, c.util_pct, c.n_procs)
+            for c in idle] == [
+        (0, 876, 65536, 64660, 0, 0),
+        (1, 876, 65536, 64660, 0, 0),
+    ]
+    assert all(not c.occupied for c in idle)
+
+    busy = A.MetaxBackend.parse_board(MX_SMI_BUSY)
+    assert busy[0].occupied and busy[0].n_procs == 1 and busy[0].mem_used_mb == 61216
+    assert not busy[1].occupied and busy[1].n_procs == 0
+    assert A.MetaxBackend.parse_board("") == []
+    # Truncated board row (missing memory line) and process on unknown GPU index are ignored
+    partial = (
+        "| 0    MetaX C500X | 0           Off | 0000:08:00.0        | 0%          Disabled |\n"
+        "| malformed line without memory |\n"
+        "| Process: |\n"
+        "|  9                  12345           orphan              1000          |\n"
+    )
+    assert A.MetaxBackend.parse_board(partial) == []
+
+
+def test_metax_parse_model_and_docker_args(tmp_path, monkeypatch):
+    m = A.MetaxBackend.parse_model(MX_SMI_IDLE)
+    assert (m.name, m.arch, m.mem_gb, m.count) == ("MetaX C500X", "MACA-C500X", 64, 2)
+    assert A.MetaxBackend.parse_model("") is None
+
+    b = A.MetaxBackend()
+    args = b.docker_device_args(2)
+    assert "/dev/mxcd" in args and "/dev/dri" in args
+    assert "seccomp=unconfined" in args
+    assert b.container_env(2) == {"CUDA_VISIBLE_DEVICES": "2"}
+    assert b.host_env(2) == {"CUDA_VISIBLE_DEVICES": "2"}
+
+    # Verify runner.build_docker_cmd preserves host GPU index 2 (does not reset to 0)
+    from hiker.gpu_runner import runner as R
+    (tmp_path / "bench_repo").mkdir()
+    monkeypatch.setenv("HIKER_ROOT", str(tmp_path))
+    monkeypatch.setenv(A.ACCEL_ENV, "metax")
+    A.reset_cache()
+    cmd = R.build_docker_cmd(["python3", "eval.py"], gpu=2, cwd=tmp_path, env={})
+    assert "CUDA_VISIBLE_DEVICES=2" in cmd and "CUDA_VISIBLE_DEVICES=0" not in cmd
+    assert "--device" in cmd and "/dev/mxcd" in cmd and "/dev/dri" in cmd
 
 
 # ---- describe() / query() go through _run, never raise ----
@@ -141,14 +232,16 @@ def test_backends_survive_missing_cli(cls, monkeypatch):
     assert b.query() == []
     assert b.describe() is None
     assert b.docker_device_args(0)          # always yields some device flags
-    assert not b.verified or cls is A.NvidiaBackend
+    assert not b.verified or cls in (A.NvidiaBackend, A.MetaxBackend)
 
 
 def test_describe_via_run(monkeypatch):
     monkeypatch.setattr(A, "_run", lambda cmd, timeout=30: NPU_INFO)
     assert A.AscendBackend().describe().name == "Ascend 910B3"
-    monkeypatch.setattr(A, "_run", lambda cmd, timeout=30: GMI_TABLE)
+    monkeypatch.setattr(A, "_run", lambda cmd, timeout=30: MX_SMI_IDLE)
     assert A.MetaxBackend().describe().count == 2
+    monkeypatch.setattr(A, "_run", lambda cmd, timeout=30: GMI_TABLE)
+    assert A.MooreThreadsBackend().describe().count == 2
     outs = {"--showproductname": "Card series: Hygon K100\n"}
     monkeypatch.setattr(A, "_run", lambda cmd, timeout=30: outs.get(cmd[1], HY_CSV))
     m = A.HygonDcuBackend().describe()

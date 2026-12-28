@@ -11,7 +11,7 @@ one `AccelBackend` subclass; the rest of the scheduler never calls a vendor CLI 
 | `query() -> [CardInfo]` | the card list for the policies (`policy.candidates()`, `hiker gpus`, lease snapshots): index, free / used / total memory (MiB), utilization %, process count |
 | `describe() -> CardModel` | the hardware line of the task brief (SPEC.md): model name, architecture, memory, count |
 | `docker_device_args(index)` | `docker create` flags that expose exactly that card to an exec container |
-| `container_env(index)` / `host_env(index)` | the visible-devices variable inside the container (always card 0) / for a host process (`direct` backend) |
+| `container_env(index)` / `host_env(index)` | the visible-devices variable inside the container (card 0 by default, or `str(index)` when all host device nodes are mounted) / for a host process (`direct` backend) |
 | `cli`, `visible_devices_env`, `verified` | the management CLI that signals the vendor, the env var name, whether it has been run on hardware |
 
 `CardInfo.occupied` (a process on the card, or more than 1 GiB in use) drives the
@@ -25,15 +25,16 @@ one `AccelBackend` subclass; the rest of the scheduler never calls a vendor CLI 
 | `ascend` | Huawei Ascend NPU | `npu-smi` | `ASCEND_RT_VISIBLE_DEVICES` | static tests only |
 | `hygon` | Hygon DCU | `hy-smi` | `HIP_VISIBLE_DEVICES` | static tests only |
 | `moore` | Moore Threads | `mthreads-gmi` | `MUSA_VISIBLE_DEVICES` | static tests only |
-| `metax` | MetaX | `mx-smi` | `CUDA_VISIBLE_DEVICES` (MACA) | static tests only |
+| `metax` | MetaX | `mx-smi` | `CUDA_VISIBLE_DEVICES` (MACA) | **verified** end to end on MetaX C500X (MACA) |
 
-The non-NVIDIA backends parse the vendors' documented table/CSV output and emit the
+The unverified backends parse the vendors' documented table/CSV output and emit the
 documented container flags (Ascend docker runtime devices, ROCm-style `/dev/kfd` + `/dev/dri`,
-the Moore Threads container runtime, MetaX device nodes). They are covered by
+the Moore Threads container runtime). They are covered by
 `tests/test_accel.py` with recorded output, but **have not been run on hardware**: treat them
 as adapter stubs and verify the parsers and docker flags on a real machine first. Note that
 the evaluation stack itself (SOL-ExecBench, the images in `infra/`) targets CUDA; a non-NVIDIA
-deployment also needs its own images and an evaluator that runs on that stack.
+deployment also needs its own images and an evaluator that runs on that stack (see
+`ops/Custom/metax_rmsnorm/` for a verified MetaX C500X custom op and `eval.py`).
 
 ## Detection
 

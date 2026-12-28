@@ -109,13 +109,13 @@ class Broker(threading.Thread):
         # sol-execbench --timeout (see plan.eval_per_workload_timeout)
         self.per_workload_timeout = per_workload_timeout
         self.gpus = gpus   # GPU allow-list (run.yaml gpu.gpus); None = all
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
         self._inflight = 0
         self._lock = threading.Lock()
         self.evaluator = SolExecBenchEvaluator()
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
 
     def _tasks(self) -> List[pathlib.Path]:
         d = self.run_dir / "tasks"
@@ -144,7 +144,7 @@ class Broker(threading.Thread):
 
     def run(self) -> None:  # pragma: no cover - thread body
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.max_parallel) as pool:
-            while not self._stop.is_set():
+            while not self._stop_event.is_set():
                 self.ingest_all()
                 submitted = False
                 for task_dir in self._tasks():
@@ -277,4 +277,10 @@ def checkout_snapshot(task_dir: pathlib.Path, commit: str, *,
         ["cp", str(task_dir / "task" / "manifest.json"), str(snap / "task" / "manifest.json")],
         check=False,
     )
+    measured = task_dir / "task" / "baseline_measured.csv"
+    if measured.is_file():
+        subprocess.run(
+            ["cp", str(measured), str(snap / "task" / "baseline_measured.csv")],
+            check=False,
+        )
     return snap
