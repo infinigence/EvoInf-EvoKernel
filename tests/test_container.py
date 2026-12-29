@@ -68,6 +68,8 @@ def test_agent_home_dirs(tmp_path):
     assert d["codex_skills"] == d["home"] / "codex" / "skills"
     assert d["agy"] == d["home"] / "agy"
     assert d["agy_skills"] == d["home"] / "agy" / "antigravity-cli" / "skills"
+    assert d["trae"] == d["home"] / "trae"
+    assert d["trae_skills"] == d["home"] / "trae" / "skills"
     assert d["mask_runs"] == d["home"] / "mask-runs"
 
 
@@ -176,9 +178,9 @@ def test_build_run_argv_mounts_skills_for_every_cli(tmp_path):
     assert not any("no-skill-md" in a for a in argv)
     for skill in (*C.SKILLS, "some-third-party-skill"):
         for d in ("/root/.claude/skills", "/root/.codex/skills",
-                  "/root/.gemini/antigravity-cli/skills"):
+                  "/root/.gemini/antigravity-cli/skills", "/root/.trae/skills"):
             assert f"{lab}/skills/{skill}:{d}/{skill}:ro" in argv
-    assert len(C.SKILL_DIRS) == 3
+    assert len(C.SKILL_DIRS) == 4
     assert set(C.SKILLS) == {"iket-profiling-skill", "KernelWiki",
                              "ncu-report-skill", "hiker-framework"}
     # Skill mounts must come before the image name (argv ends with image + start command)

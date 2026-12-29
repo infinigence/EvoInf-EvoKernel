@@ -450,6 +450,109 @@ class AgyDriver(Driver):
                            "message": {"role": "user", "content": prompt}}) + "\n"
 
 
+class CursorDriver(Driver):
+    """Cursor CLI (`cursor-agent` / `agent`).
+
+    Verified against cursor-agent 2026.12.10:
+
+    1. **Plain-text stdin prompt.** `-p` reads the prompt verbatim from stdin, so
+       `prompt_only_on_stdin = True` keeps the prompt off process command lines
+       (immune to `pkill -f`, identical on host and inside containers) while reusing
+       `.prompt.md` directly without an extra `.stdin.jsonl`.
+    2. **Claude-compatible `stream-json` NDJSON.** `--output-format stream-json`
+       starts with `{"type":"system","subtype":"init",...}` and ends with
+       `{"type":"result","subtype":"success","is_error":false,...}`, so
+       `budget.classify()` classifies turns accurately and preserves partial
+       trajectories on timeout.
+    3. **Effort lives in the model ID.** Cursor encodes reasoning effort in the
+       model slug (e.g. `deepseek-v41-flash-1017-high`, `deepseek-v41-flash-1017-max`)
+       or via quoted bracket overrides in `--model`, and has no separate `--effort`
+       flag; `self.model` is therefore passed verbatim.
+    4. **Account sign-in by default.** When `CURSOR_API_KEY` (or `api_key_env`) is
+       unset, `cursor-agent` authenticates via the local Cursor CLI login.
+    """
+
+    name = "cursor"
+    prompt_only_on_stdin = True
+
+    def build(self, prompt: str, cwd: pathlib.Path):
+        argv = [self.opts.get("bin", os.environ.get("CURSOR_BIN", "cursor-agent"))]
+        argv += ["-p", "--model", self.model, "--force", "--trust"]
+        if self.opts.get("stream_json", True):
+            argv += ["--output-format", "stream-json"]
+        sandbox = self.opts.get("sandbox", "disabled")
+        if sandbox:
+            argv += ["--sandbox", str(sandbox)]
+        argv += ["--workspace", str(cwd)]
+        if self.opts.get("approve_mcps"):
+            argv += ["--approve-mcps"]
+        if self.base_url:
+            argv += ["--endpoint", self.base_url]
+        argv += self.extra_args
+        env: Dict[str, str] = {}
+        if self.base_url:
+            env["CURSOR_API_ENDPOINT"] = self.base_url
+        key = os.environ.get(self.api_key_env or "CURSOR_API_KEY", "")
+        if key:
+            env["CURSOR_API_KEY"] = key
+        return argv, env
+
+
+class TraeDriver(Driver):
+    """TRAE CLI (`traecli` / `traex`, non-interactive `exec` mode).
+
+    Verified against traecli 0.225.0:
+
+    1. **Plain-text stdin prompt.** `traecli exec [OPTIONS] -` reads the prompt
+       verbatim from stdin, so `prompt_only_on_stdin = True` keeps the prompt off
+       process command lines on both host and container while reusing `.prompt.md`.
+    2. **Codex-compatible JSONL (`--json`).** Emits `thread.started`, `turn.started`,
+       `item.completed`, and ends with `turn.completed` (with token usage) or
+       `turn.failed` / `error`. `budget.classify()` recognizes this stream format
+       before Claude stream-json so completed turns classify cleanly as OK/IDLE and
+       truncated or failed turns classify as APIFAIL.
+    3. **Reasoning effort override.** Supported levels (`low`, `high`, `xhigh`) are
+       forwarded via `-c model_reasoning_effort=<effort>`.
+    4. **Saved PAT login by default.** When `TRAECLI_PERSONAL_ACCESS_TOKEN` (or
+       `api_key_env`) is unset, `traecli` authenticates via the persisted login in
+       `~/.trae/cli/auth.json` (`traecli login --with-trae-pat`).
+    """
+
+    name = "trae"
+    prompt_only_on_stdin = True
+
+    def build(self, prompt: str, cwd: pathlib.Path):
+        argv = [self.opts.get("bin", os.environ.get("TRAE_BIN", "traecli"))]
+        argv += ["exec", "--model", self.model, "--skip-git-repo-check"]
+        sandbox = self.opts.get("sandbox")
+        if sandbox:
+            argv += ["--sandbox", str(sandbox)]
+        else:
+            argv += ["--dangerously-bypass-approvals-and-sandbox"]
+        if self.opts.get("json_stream", self.opts.get("stream_json", True)):
+            argv += ["--json"]
+        if self.effort:
+            argv += ["-c", f"model_reasoning_effort={self.effort}"]
+        if self.opts.get("ephemeral"):
+            argv += ["--ephemeral"]
+        argv += ["-C", str(cwd)]
+        cfg = self.opts.get("config")
+        if isinstance(cfg, dict):
+            for k, v in cfg.items():
+                argv += ["-c", f"{k}={v}"]
+        elif isinstance(cfg, (list, tuple)):
+            for item in cfg:
+                argv += ["-c", str(item)]
+        argv += [*self.extra_args, "-"]
+        env: Dict[str, str] = {}
+        key = os.environ.get(self.api_key_env or "TRAECLI_PERSONAL_ACCESS_TOKEN", "")
+        if key:
+            env["TRAECLI_PERSONAL_ACCESS_TOKEN"] = key
+        if self.opts.get("trae_home"):
+            env["TRAE_HOME"] = str(self.opts["trae_home"])
+        return argv, env
+
+
 class ScriptDriver(Driver):
     """Fake agent: runs a local script and calls no model.
 
@@ -477,7 +580,7 @@ class ScriptDriver(Driver):
 
 DRIVERS: Dict[str, type] = {
     "claude": ClaudeDriver, "codex": CodexDriver, "agy": AgyDriver,
-    "script": ScriptDriver,
+    "cursor": CursorDriver, "trae": TraeDriver, "script": ScriptDriver,
 }
 
 

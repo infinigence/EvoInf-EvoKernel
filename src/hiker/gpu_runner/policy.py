@@ -5,7 +5,7 @@ NOT_OCCUPIED   -- require a GPU nobody is using; otherwise queue and wait, never
                   sharing.
 
 Cards are listed by the accelerator backend detected on this host (`accel.detect()`:
-NVIDIA, Huawei Ascend, Hygon DCU, Moore Threads, MetaX). Note: process listings (e.g.
+NVIDIA, Iluvatar CoreX, Huawei Ascend, Hygon DCU, Moore Threads, MetaX). Note: process listings (e.g.
 `nvidia-smi --query-compute-apps`) may return nothing under container/namespace isolation
 even when memory is in use. So NOT_OCCUPIED requires "no compute app **and** used memory
 below free_threshold_mb", belt and braces. This is also why §13.5 says the policy is

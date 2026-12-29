@@ -72,6 +72,10 @@ def test_classify_only_upgrades_to_eval():
     assert R.classify(prof, R.PURPOSE_DEV) == R.PURPOSE_DEV
     assert R.classify(["/usr/local/cuda/bin/ncu", "sol-execbench", "x"], R.PURPOSE_DEV) \
         == R.PURPOSE_DEV
+    assert R.is_profiler(["/usr/local/corex/bin/ixkn-cli", "--set", "default", "python3", "p.py"])
+    assert R.classify(["ixkn-cli", "sol-execbench", "x"], R.PURPOSE_DEV) == R.PURPOSE_DEV
+    assert R.is_profiler(["ixsys", "-t", "cuda", "python3", "p.py"])
+    assert R.classify(["ixsys", "sol-execbench", "x"], R.PURPOSE_DEV) == R.PURPOSE_DEV
 
 
 def test_build_docker_cmd_picks_image_by_purpose(tmp_path, monkeypatch):

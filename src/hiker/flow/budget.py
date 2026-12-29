@@ -105,6 +105,38 @@ def agy_stream_json_result(text: str):
     return None
 
 
+_TRAE_STREAM_TYPES = frozenset({
+    "thread.started",
+    "turn.started",
+    "turn.completed",
+    "turn.failed",
+})
+
+
+def is_trae_stream_json(text: str) -> bool:
+    """Is this round log the JSONL of `traecli exec --json` (or `codex exec --json`)?
+
+    TRAE CLI emits Codex-style NDJSON keyed by `type` (`thread.started`,
+    `turn.started`, `item.completed`, `turn.completed` / `turn.failed`). That
+    shares the `type` key with Claude stream-json, so it must be detected before
+    `is_stream_json()` or `stream_json_result()` would look for `type=result`
+    and misclassify every completed turn as APIFAIL.
+    """
+    return any(
+        o.get("type") in _TRAE_STREAM_TYPES
+        for o in _json_lines(text.splitlines()[:40])
+    )
+
+
+def trae_stream_json_result(text: str):
+    """Return the last terminal event (`turn.completed` / `turn.failed` / `error`)
+    from a TRAE/Codex `--json` stream, or None if the turn did not finish."""
+    for obj in _json_lines(reversed(text.splitlines()[-200:])):
+        if obj.get("type") in ("turn.completed", "turn.failed", "error"):
+            return obj
+    return None
+
+
 def stream_json_result(text: str):
     """Return the last `type=result` event; None if there is none (turn did not
     finish / log truncated).
@@ -125,6 +157,11 @@ def classify(rc: int, output: str, *, timed_out: bool, changed: bool) -> str:
     text = output or ""
     if rc != 0 or not text.strip():
         return APIFAIL
+    if is_trae_stream_json(text):
+        ev = trae_stream_json_result(text)
+        if ev is None or ev.get("type") != "turn.completed":
+            return APIFAIL
+        return OK if changed else IDLE
     if is_stream_json(text):
         # **Don't keyword-scan an NDJSON stream**: the heuristic below requires the
         # whole text to be < 2000 bytes, and any single stream-json assistant message

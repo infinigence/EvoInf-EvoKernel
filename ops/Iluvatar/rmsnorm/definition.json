@@ -1,0 +1,31 @@
+{
+    "name": "rmsnorm",
+    "description": "LLM RMSNorm forward pass over the last dimension: out = (x / sqrt(mean(x^2) + 1e-6)) * weight, with fp32 variance accumulation and bfloat16 I/O.",
+    "axes": {
+        "M": {
+            "type": "var",
+            "description": "Number of tokens / rows"
+        },
+        "N": {
+            "type": "var",
+            "description": "Hidden dimension"
+        }
+    },
+    "custom_inputs_entrypoint": "get_inputs",
+    "inputs": {
+        "x": {
+            "shape": ["M", "N"],
+            "dtype": "bfloat16"
+        },
+        "weight": {
+            "shape": ["N"],
+            "dtype": "bfloat16"
+        }
+    },
+    "outputs": {
+        "out": {
+            "shape": ["M", "N"],
+            "dtype": "bfloat16"
+        }
+    }
+}

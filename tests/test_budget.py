@@ -186,3 +186,44 @@ def test_agy_result_survives_the_container_sentinel_line():
     text = (_agy_log({"event": "init"}, _agy_result("SUCCESS"))
             + "### hiker round end rc=0 nonce=x\n")
     assert budget.classify(0, text, timed_out=False, changed=True) == budget.OK
+
+
+def test_cursor_stream_json_classified_as_claude_ndjson():
+    """cursor-agent --output-format stream-json uses the same type=system /
+    type=result vocabulary as Claude Code (plus thinking/tool_call events)."""
+    head = "### hiker round: driver=cursor model=deepseek-v41-flash-1017-high\n"
+    events = [
+        {"type": "system", "subtype": "init", "apiKeySource": "login",
+         "model": "DeepSeek V4.1 Flash 1017 High"},
+        {"type": "thinking", "subtype": "delta", "text": "check spec"},
+        {"type": "tool_call", "subtype": "completed", "call_id": "c1"},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "DONE"},
+    ]
+    text = head + "".join(json.dumps(e) + "\n" for e in events)
+    assert budget.is_stream_json(text)
+    assert budget.classify(0, text, timed_out=False, changed=True) == budget.OK
+    assert budget.classify(0, text, timed_out=False, changed=False) == budget.IDLE
+    err = head + json.dumps(events[0]) + "\n" + json.dumps(
+        {"type": "result", "subtype": "error", "is_error": True}) + "\n"
+    assert budget.classify(0, err, timed_out=False, changed=True) == budget.APIFAIL
+
+
+def test_trae_stream_json_classification():
+    head = "### hiker round: driver=trae model=DeepSeek-V4.1-Flash-1214 effort=None timeout=60s @ 2026-12-24T05:15:00Z\n"
+    events = [
+        {"type": "thread.started", "thread_id": "01a2a67a-4781-7751-a7be-993636d866da"},
+        {"type": "turn.started"},
+        {"type": "item.completed", "item": {"id": "item_0", "type": "reasoning", "text": "think"}},
+        {"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "OK"}},
+        {"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 10}},
+    ]
+    text = head + "".join(json.dumps(e) + "\n" for e in events)
+    assert budget.is_trae_stream_json(text)
+    assert budget.classify(0, text, timed_out=False, changed=True) == budget.OK
+    assert budget.classify(0, text, timed_out=False, changed=False) == budget.IDLE
+
+    failed = head + json.dumps(events[0]) + "\n" + json.dumps({"type": "turn.failed", "error": {"message": "boom"}}) + "\n"
+    assert budget.classify(0, failed, timed_out=False, changed=True) == budget.APIFAIL
+
+    truncated = head + json.dumps(events[0]) + "\n" + json.dumps(events[1]) + "\n"
+    assert budget.classify(0, truncated, timed_out=False, changed=True) == budget.APIFAIL

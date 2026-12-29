@@ -9,7 +9,8 @@ from a card vendor:
 4. **visible-devices env** -- the variable that pins a host process to one card
    (used by the ``direct`` backend).
 
-Each vendor implements :class:`AccelBackend`. Only :class:`NvidiaBackend` is
+Each vendor implements :class:`AccelBackend`. :class:`NvidiaBackend` and
+:class:`IluvatarBackend` (verified on BI-V150; supports BI150 and TG300) are
 exercised on real hardware; the others are written against the vendors' documented
 CLIs (``npu-smi``, ``hy-smi``, ``mthreads-gmi``, ``mx-smi``) and are covered by
 static tests that feed recorded output through the parsers. Treat them as adapter
@@ -189,6 +190,127 @@ class NvidiaBackend(AccelBackend):
 
     def docker_device_args(self, index: int) -> List[str]:
         return ["--gpus", f"device={index}"]
+
+
+# --------------------------------------------------------------------------------------
+# Iluvatar CoreX (verified on BI-V150; supports BI-V150 / ivcore11 and TG-V300 / ivcore30)
+# --------------------------------------------------------------------------------------
+
+class IluvatarBackend(AccelBackend):
+    """Iluvatar CoreX GPU (``ixsmi``; CUDA-compatible runtime and ``CUDA_VISIBLE_DEVICES``)."""
+
+    name = "iluvatar"
+    vendor = "Iluvatar CoreX"
+    cli = "ixsmi"
+    visible_devices_env = "CUDA_VISIBLE_DEVICES"
+    verified = True
+    FALLBACK_CLI = "/usr/local/corex/bin/ixsmi"
+
+    _ARCH_PATTERNS = (
+        (re.compile(r"\b(?:TG-?V?300|ZN-?V?300|MR-?V?3[012]0)\b"), "ivcore30"),
+        (re.compile(r"\b(?:TG-?V?200|BI-?V?200)\b"), "ivcore20"),
+        (re.compile(r"\b(?:BI-?V?150\w*|BI-?V?100\w*|MR-?V?100\w*|MR-?V?50\w*)\b"), "ivcore11"),
+    )
+
+    def _resolve_cli(self) -> Optional[str]:
+        found = shutil.which(self.cli)
+        if found:
+            return found
+        # Only probe fallback host paths when shutil.which has not been monkeypatched
+        # (so hermetic tests that stub shutil.which do not hit the real CoreX install).
+        if getattr(shutil.which, "__module__", "") != "shutil":
+            return None
+        for cand in (os.environ.get("IXSMI_BIN"), self.FALLBACK_CLI):
+            if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+        return None
+
+    def available(self) -> bool:
+        return self._resolve_cli() is not None
+
+    def _missing_lib_dirs(self, cli: str) -> List[str]:
+        """CoreX lib directories containing ``libixml.so`` not yet in ``LD_LIBRARY_PATH``."""
+        current = [p for p in os.environ.get("LD_LIBRARY_PATH", "").split(":") if p]
+        roots: List[str] = []
+        if os.path.sep in cli:
+            roots.append(os.path.dirname(os.path.dirname(os.path.realpath(cli))))
+        corex_home = os.environ.get("COREX_HOME")
+        if corex_home:
+            roots.append(corex_home)
+        seen = set(current)
+        missing: List[str] = []
+        for root in roots:
+            for sub in ("lib64", "lib"):
+                d = os.path.join(root, sub)
+                if d in seen or not os.path.isdir(d):
+                    continue
+                if os.path.exists(os.path.join(d, "libixml.so")):
+                    missing.append(d)
+                    seen.add(d)
+        return missing
+
+    def _run_cli(self, args: Sequence[str], timeout: int = 30) -> str:
+        cli = self._resolve_cli() or self.cli
+        cmd = [cli, *args]
+        extra = self._missing_lib_dirs(cli)
+        # Preserve monkeypatch.setattr(accel, "_run", ...) in hermetic unit tests.
+        if not extra or getattr(_run, "__module__", "") != __name__:
+            return _run(cmd, timeout=timeout)
+        env = dict(os.environ)
+        existing = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = ":".join([*extra, existing]) if existing else ":".join(extra)
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True,
+                                  timeout=timeout, env=env).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    @classmethod
+    def infer_arch(cls, name: str) -> str:
+        """Map an ``ixsmi`` product name (e.g. ``Iluvatar BI-V150`` / ``TG-V300 OAM``)
+        to its CoreX ``ivcore*`` architecture id."""
+        u = (name or "").upper()
+        for pat, arch in cls._ARCH_PATTERNS:
+            if pat.search(u):
+                return arch
+        return "ILUVATAR"
+
+    @staticmethod
+    def parse_query(gpus_csv: str, uuids_csv: str = "", procs_csv: str = "") -> List[CardInfo]:
+        return NvidiaBackend.parse_query(gpus_csv, uuids_csv, procs_csv)
+
+    def query(self) -> List[CardInfo]:
+        return self.parse_query(
+            self._run_cli([
+                "--query-gpu=index,memory.free,memory.used,memory.total,utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ]),
+            self._run_cli(["--query-gpu=index,uuid", "--format=csv,noheader"]),
+            self._run_cli(["--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader"]),
+        )
+
+    @staticmethod
+    def parse_describe(csv: str) -> Optional[CardModel]:
+        """Parse ``ixsmi --query-gpu=name,memory.total --format=csv,noheader,nounits``.
+
+        Note: ``ixsmi`` does not expose ``compute_cap``; architecture is inferred from name.
+        """
+        rows = [[p.strip() for p in line.split(",")]
+                for line in csv.strip().splitlines() if line.strip()]
+        rows = [r for r in rows if len(r) >= 2]
+        if not rows:
+            return None
+        name, mem = rows[0][:2]
+        mem_mb = _num(mem)
+        return CardModel(name=name, arch=IluvatarBackend.infer_arch(name),
+                         mem_gb=round(mem_mb / 1024) if mem_mb else None, count=len(rows))
+
+    def describe(self) -> Optional[CardModel]:
+        return self.parse_describe(
+            self._run_cli(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]))
+
+    def docker_device_args(self, index: int) -> List[str]:
+        return ["--device", f"/dev/iluvatar{index}", "-e", f"CUDA_VISIBLE_DEVICES={index}"]
 
 
 # --------------------------------------------------------------------------------------
@@ -382,7 +504,7 @@ class MetaxBackend(_GmiTableBackend):
 
 #: Registration order is the auto-detection order.
 BACKENDS: Dict[str, Type[AccelBackend]] = {
-    b.name: b for b in (NvidiaBackend, AscendBackend, HygonDcuBackend,
+    b.name: b for b in (NvidiaBackend, IluvatarBackend, AscendBackend, HygonDcuBackend,
                         MooreThreadsBackend, MetaxBackend)
 }
 

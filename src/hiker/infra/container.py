@@ -139,7 +139,7 @@ def installed_skills(lab) -> List[str]:
         return []
     return sorted(d.name for d in root.iterdir() if (d / "SKILL.md").is_file())
 SKILL_DIRS = ("/root/.claude/skills", "/root/.codex/skills",
-              "/root/.gemini/antigravity-cli/skills")
+              "/root/.gemini/antigravity-cli/skills", "/root/.trae/skills")
 
 # Shared auto-memory (see module docstring): the shared-memory directory under the repo root,
 # and its mount point in the container. The mount point is also the `autoMemoryDirectory`
@@ -233,6 +233,7 @@ def build_run_argv(
     claude_home = home / "claude"
     codex_home = home / "codex"
     agy_home = home / "agy"
+    trae_home = home / "trae"
     runs_mask = home / "mask-runs"  # empty dir masking $LAB/runs to hide other runs
     memory_mask = home / "mask-shared-memory"  # empty dir masking repo-root shared memory when off
     ops_mask = home / "mask-ops"  # empty dir masking $LAB/ops (custom ops' baseline.py)
@@ -279,6 +280,7 @@ def build_run_argv(
         # agy keeps its whole state (settings, conversations, logs) under $HOME/.gemini
         # and offers no variable to move it, so the run-private directory goes there.
         "-v", f"{agy_home}:/root/.gemini",
+        "-v", f"{trae_home}:/root/.trae",
     ]
     # Ledger / queue / task spec / run state: read-only overlays on the writable run dir
     # (see module docstring)
@@ -328,6 +330,8 @@ def agent_home_dirs(run_dir) -> Dict[str, pathlib.Path]:
         # agy's $HOME/.gemini: settings.json, conversations/, cli.log
         "agy": home / "agy",
         "agy_skills": home / "agy" / "antigravity-cli" / "skills",
+        "trae": home / "trae",
+        "trae_skills": home / "trae" / "skills",
         "mask_runs": home / "mask-runs",
         "mask_shared_memory": home / "mask-shared-memory",
         "mask_ops": home / "mask-ops",

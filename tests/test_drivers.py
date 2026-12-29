@@ -297,3 +297,104 @@ def test_claude_stdin_file_is_the_prompt_file(tmp_path):
     pm.write_text("p")
     assert d._write_stdin("p", out, pm) == pm
     assert not out.with_suffix(".stdin.jsonl").exists()
+
+
+# --------------------------------------------------------------- cursor driver ----
+
+def test_cursor_make_and_build(monkeypatch):
+    monkeypatch.setenv("CKEY", "cur-token")
+    d = drivers.make({
+        "driver": "cursor",
+        "model": "deepseek-v41-flash-1017-high",
+        "base_url": "https://cursor.relay.example",
+        "api_key_env": "CKEY",
+    })
+    assert isinstance(d, drivers.CursorDriver)
+    argv, env = d.build("solve this", pathlib.Path("/tmp/ws"))
+    assert argv[0] == "cursor-agent"
+    assert "-p" in argv
+    assert argv[argv.index("--model") + 1] == "deepseek-v41-flash-1017-high"
+    assert argv[argv.index("--output-format") + 1] == "stream-json"
+    assert argv[argv.index("--sandbox") + 1] == "disabled"
+    assert argv[argv.index("--workspace") + 1] == "/tmp/ws"
+    assert "--force" in argv and "--trust" in argv
+    assert argv[argv.index("--endpoint") + 1] == "https://cursor.relay.example"
+    # prompt travels only on stdin, never on argv (safe against pkill -f)
+    assert "solve this" not in argv
+    assert "--effort" not in argv
+    assert env["CURSOR_API_ENDPOINT"] == "https://cursor.relay.example"
+    assert env["CURSOR_API_KEY"] == "cur-token"
+
+
+def test_cursor_build_uses_local_login_when_no_key(monkeypatch):
+    monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+    d = drivers.CursorDriver(model="deepseek-v41-flash-1017-max")
+    argv, env = d.build("p", pathlib.Path("/tmp"))
+    assert "--endpoint" not in argv
+    assert "CURSOR_API_KEY" not in env
+    assert "CURSOR_API_ENDPOINT" not in env
+
+
+def test_cursor_stdin_reuses_prompt_file_and_pipes_on_host(tmp_path, monkeypatch):
+    d = drivers.CursorDriver(model="deepseek-v41-flash-1017-low")
+    out = tmp_path / "logs" / "round-001-cursor.log"
+    pm = out.with_suffix(".prompt.md")
+    out.parent.mkdir(parents=True)
+    pm.write_text("hello cursor")
+    assert d._write_stdin("hello cursor", out, pm) == pm
+    assert not out.with_suffix(".stdin.jsonl").exists()
+    argv, _ = d.build("hello cursor", tmp_path)
+    assert d._prompt_off_argv(argv, "hello cursor") == argv
+
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        seen["stdin_text"] = kw["stdin"].read()
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(drivers.subprocess, "run", fake_run)
+    d.run("optimize kernel", cwd=tmp_path, timeout=30, output_path=out)
+    assert seen["stdin_text"] == "optimize kernel"
+    assert "optimize kernel" not in " ".join(seen["cmd"])
+
+
+def test_trae_driver_build_and_make(tmp_path, monkeypatch):
+    monkeypatch.delenv("TRAECLI_PERSONAL_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("TRAE_BIN", raising=False)
+    d = drivers.make({
+        "driver": "trae",
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "effort": "high",
+    })
+    assert isinstance(d, drivers.TraeDriver)
+    assert d.name == "trae"
+    assert d.prompt_only_on_stdin is True
+    argv, env = d.build("secret prompt body", tmp_path)
+    assert argv[0] == "traecli"
+    assert argv[1:4] == ["exec", "--model", "DeepSeek-V4.1-Flash-1214"]
+    assert "--skip-git-repo-check" in argv
+    assert "--dangerously-bypass-approvals-and-sandbox" in argv
+    assert "--json" in argv
+    assert "-c" in argv and "model_reasoning_effort=high" in argv
+    assert "-C" in argv and str(tmp_path) in argv
+    assert argv[-1] == "-"
+    assert "secret prompt body" not in argv
+    assert env == {}
+
+
+def test_trae_driver_pat_env_and_custom_bin(tmp_path, monkeypatch):
+    monkeypatch.setenv("MY_TRAE_PAT", "trae-lt-example")
+    d = drivers.TraeDriver(
+        model="Kimi-K3.1-Pro-Highspeed",
+        api_key_env="MY_TRAE_PAT",
+        bin="/usr/local/bin/traecli",
+        ephemeral=True,
+        sandbox="danger-full-access",
+    )
+    argv, env = d.build("hello", tmp_path)
+    assert argv[0] == "/usr/local/bin/traecli"
+    assert "--ephemeral" in argv
+    assert "--sandbox" in argv and "danger-full-access" in argv
+    assert "--dangerously-bypass-approvals-and-sandbox" not in argv
+    assert env == {"TRAECLI_PERSONAL_ACCESS_TOKEN": "trae-lt-example"}
