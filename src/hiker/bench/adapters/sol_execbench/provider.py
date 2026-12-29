@@ -144,10 +144,31 @@ _ARCH = {
     "10": ("Blackwell", "Has tcgen05/TMEM/TMA; Hopper's WGMMA is unavailable on this generation."),
 }
 
+# Iluvatar CoreX ivcore architecture id -> (family label, one-line hint for the agent).
+_ILUVATAR_ARCH = {
+    "ivcore11": (
+        "Iluvatar BI-V150 / MR",
+        "CoreX ivcore11 (cc 7.1, warp_size=64, 128 KB SLB/SM); supports Triton (arch=71) and "
+        "CoreX CUDA C++; native FP16/BF16/FP32 TCU (FP8 is software-emulated); avoid NVIDIA "
+        "WGMMA/TMA/tcgen05/PTX; profile with ixkn-cli and ixsys instead of ncu/nsys.",
+    ),
+    "ivcore20": (
+        "Iluvatar TG-V200",
+        "CoreX ivcore20 (cc 8.0, warp_size=64, 256 KB SLB/SM); supports Triton (arch=80) and "
+        "CoreX CUDA C++; profile with ixkn-cli and ixsys instead of ncu/nsys.",
+    ),
+    "ivcore30": (
+        "Iluvatar TG-V300",
+        "CoreX ivcore30 (cc 8.1, warp_size=64, 192 KB SLB/SM); supports Triton (arch=81) and "
+        "CoreX CUDA C++; native BF16/FP16/FP8 (e4m3) Tensor Core; avoid NVIDIA "
+        "WGMMA/TMA/tcgen05/PTX; profile with ixkn-cli and ixsys instead of ncu/nsys.",
+    ),
+}
+
 
 def detect_gpu() -> Dict[str, str]:
     """Describe the local cards for the hardware line of SPEC, via the accelerator backend
-    detected on this host (``accel.detect()``: NVIDIA, Ascend, Hygon, Moore Threads, MetaX).
+    detected on this host (``accel.detect()``: NVIDIA, Iluvatar, Ascend, Hygon, Moore Threads, MetaX).
 
     If the host query fails, report the hardware as unknown and suggest a local check.
     """
@@ -162,6 +183,10 @@ def detect_gpu() -> Dict[str, str]:
     if backend.name == "nvidia" and model.arch.startswith("SM"):
         cap = model.arch[2:]
         family, note = _ARCH.get(cap[:-1], ("", ""))
+        head = f"{family}, {model.arch}" if family else model.arch
+    elif backend.name == "iluvatar":
+        family, note = _ILUVATAR_ARCH.get(
+            model.arch, ("", "CoreX GPU; profile with ixkn-cli and ixsys instead of ncu/nsys."))
         head = f"{family}, {model.arch}" if family else model.arch
     return {"gpu_desc": f"{model.count}\u00d7 {model.name} ({head}{gb})",
             "gpu_arch": model.arch, "gpu_note": note}

@@ -36,6 +36,7 @@ ENV_ALLOW = (
     "MUSA_VISIBLE_DEVICES", "SOLEXECBENCH_CACHE_PATH", "FLASHINFER_TRACE_DIR",
     "HIKER_ROOT", "HIKER_BENCH_REPO", "HIKER_TASK_DIR", "HIKER_AGENT",
     "TORCH_CUDA_ARCH_LIST", "PYTHONPATH", "OMP_NUM_THREADS", "HF_HOME", "TRITON_CACHE_DIR",
+    "COREX_HOME", "IXSMI_BIN", "TRITON_PRINT_AUTOTUNING", "TRITON_ALWAYS_COMPILE",
 )
 
 
@@ -116,7 +117,7 @@ _EVAL_BIN = "sol-execbench"
 _EVAL_MODULE = "sol_execbench"
 #: When a profiler wraps an eval command (`run-iket ... -- sol-execbench ...`) it stays dev:
 #: profiling needs 4.6.3's IKET, and the eval image has no run-iket at all.
-PROFILERS = ("run-iket", "ncu", "nsys")
+PROFILERS = ("run-iket", "ncu", "nsys", "ixkn-cli", "ixsys")
 
 
 def _words(cmd: Sequence[str]) -> List[str]:

@@ -245,15 +245,15 @@ def test_all_flows_use_round_timeout():
     # 18 = 5 top-level: live_weave / fix_across_workloads / predict_then_calibrate /
     #        plan_bestof_merge / goal_cuda
     #      + 2 under flame_chase_variants/: basic / critic
-    #      + 11 under ralph_loop_variants/: basic / critic, plus six groups (three
+    #      + 12 under ralph_loop_variants/: basic / critic, plus six groups (three
     #        single-language groups + three multi-level lowering `-prompt` groups, whose
     #        flow.py is identical to basic's) + three `-script` groups (stages controlled
-    #        by the script).
+    #        by the script) + iluvatar-triton-cuda.
     #      goal_cuda: the prompt starts with `/goal` and is driven by claude's own Stop hook;
     #        the flow does not judge convergence; the deliverable language is fixed to cuda_cpp.
     #      Remember to +1 when adding a flow; pinning the count prevents some flow's flow.py
     #      from bypassing the check entirely (e.g. by being renamed to dodge the glob).
-    assert seen == 18
+    assert seen == 19
 
 
 def test_submit_status_matches_the_quota_the_agent_will_be_judged_by(tmp_path):

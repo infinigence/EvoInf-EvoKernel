@@ -41,6 +41,10 @@ iket_out*/
 *.trace.json
 *.ncu-rep
 *.nsys-rep
+*.ixkn-rep
+*.ixsys-rep
+*.ixkn
+*.ixsys
 *.sqlite
 """
 

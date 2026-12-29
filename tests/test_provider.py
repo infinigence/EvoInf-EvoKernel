@@ -147,3 +147,30 @@ def test_detect_gpu_unknown_arch_and_failure(monkeypatch):
         _smi(monkeypatch, **kw)
         g = P.detect_gpu()
         assert g["gpu_desc"].startswith("unknown") and g["gpu_arch"] == "the actual hardware"
+
+
+def test_detect_gpu_iluvatar_bi150_and_tg300(monkeypatch):
+    monkeypatch.setenv(P.accel.ACCEL_ENV, "iluvatar")
+    P.accel.reset_cache()
+    try:
+        def fake_bi(cmd, **kw):
+            assert cmd[0].endswith("ixsmi")
+            return types.SimpleNamespace(stdout="Iluvatar BI-V150, 32768\n" * 16, returncode=0)
+
+        monkeypatch.setattr(P.accel.subprocess, "run", fake_bi)
+        g_bi = P.detect_gpu()
+        assert g_bi["gpu_desc"] == "16× Iluvatar BI-V150 (Iluvatar BI-V150 / MR, ivcore11, 32GB)"
+        assert g_bi["gpu_arch"] == "ivcore11"
+        assert "ixkn-cli" in g_bi["gpu_note"] and "warp_size=64" in g_bi["gpu_note"]
+
+        def fake_tg(cmd, **kw):
+            assert cmd[0].endswith("ixsmi")
+            return types.SimpleNamespace(stdout="Iluvatar TG-V300 OAM, 147456\n" * 8, returncode=0)
+
+        monkeypatch.setattr(P.accel.subprocess, "run", fake_tg)
+        g_tg = P.detect_gpu()
+        assert g_tg["gpu_desc"] == "8× Iluvatar TG-V300 OAM (Iluvatar TG-V300, ivcore30, 144GB)"
+        assert g_tg["gpu_arch"] == "ivcore30"
+        assert "ixkn-cli" in g_tg["gpu_note"] and "FP8" in g_tg["gpu_note"]
+    finally:
+        P.accel.reset_cache()

@@ -50,6 +50,72 @@ def test_nvidia_container_and_host_env():
     assert b.verified
 
 
+# ---- Iluvatar CoreX (ixsmi, recorded BI-V150 + TG-V300 layouts) ----
+
+IX_BI150_GPUS = "0, 32702, 66, 32768, 0\n15, 16504, 16264, 32768, 0\n"
+IX_BI150_UUIDS = (
+    "0, GPU-ca2cc9a6-c127-5190-91fd-79f0eeac12e6\n"
+    "15, GPU-67c17b64-a5ac-5691-9988-d881f3d2fe43\n"
+)
+IX_BI150_PROCS = "GPU-67c17b64-a5ac-5691-9988-d881f3d2fe43, 4187928\n"
+
+
+def test_iluvatar_parse_query_and_describe():
+    cards = A.IluvatarBackend.parse_query(IX_BI150_GPUS, IX_BI150_UUIDS, IX_BI150_PROCS)
+    assert [(c.index, c.mem_free_mb, c.mem_used_mb, c.mem_total_mb, c.n_procs) for c in cards] == [
+        (0, 32702, 66, 32768, 0),
+        (15, 16504, 16264, 32768, 1),
+    ]
+    assert not cards[0].occupied and cards[1].occupied
+
+    m_bi = A.IluvatarBackend.parse_describe("Iluvatar BI-V150, 32768\n" * 16)
+    assert (m_bi.name, m_bi.arch, m_bi.mem_gb, m_bi.count) == (
+        "Iluvatar BI-V150", "ivcore11", 32, 16)
+
+    m_tg = A.IluvatarBackend.parse_describe("Iluvatar TG-V300 OAM, 73728\n" * 10)
+    assert (m_tg.name, m_tg.arch, m_tg.mem_gb, m_tg.count) == (
+        "Iluvatar TG-V300 OAM", "ivcore30", 72, 10)
+    assert A.IluvatarBackend.parse_describe("") is None
+
+
+def test_iluvatar_missing_lib_dirs(tmp_path, monkeypatch):
+    bindir = tmp_path / "corex" / "bin"
+    libdir = tmp_path / "corex" / "lib64"
+    bindir.mkdir(parents=True)
+    libdir.mkdir(parents=True)
+    ixsmi = bindir / "ixsmi"
+    ixsmi.write_text("#!/bin/sh\n")
+    (libdir / "libixml.so").write_text("")
+    b = A.IluvatarBackend()
+    monkeypatch.setenv("LD_LIBRARY_PATH", "")
+    assert b._missing_lib_dirs(str(ixsmi)) == [str(libdir)]
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(libdir))
+    assert b._missing_lib_dirs(str(ixsmi)) == []
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("Iluvatar BI-V150", "ivcore11"),
+    ("Iluvatar BI-V150S-C16", "ivcore11"),
+    ("Iluvatar MR-V100-C8", "ivcore11"),
+    ("Iluvatar TG-V200 OAM", "ivcore20"),
+    ("Iluvatar TG-V300 OAM", "ivcore30"),
+    ("Iluvatar TG-V300 PCIe", "ivcore30"),
+    ("Iluvatar ZN-V300 OAM", "ivcore30"),
+    ("Iluvatar MR-V300", "ivcore30"),
+    ("Iluvatar Future-999", "ILUVATAR"),
+])
+def test_iluvatar_infer_arch(name, expected):
+    assert A.IluvatarBackend.infer_arch(name) == expected
+
+
+def test_iluvatar_container_and_host_env():
+    b = A.IluvatarBackend()
+    assert b.docker_device_args(2) == ["--device", "/dev/iluvatar2", "-e", "CUDA_VISIBLE_DEVICES=2"]
+    assert b.container_env(2) == {"CUDA_VISIBLE_DEVICES": "0"}
+    assert b.host_env(2) == {"CUDA_VISIBLE_DEVICES": "2"}
+    assert b.verified
+
+
 # ---- Huawei Ascend (npu-smi info, documented layout) ----
 
 NPU_INFO = """\
@@ -141,12 +207,16 @@ def test_backends_survive_missing_cli(cls, monkeypatch):
     assert b.query() == []
     assert b.describe() is None
     assert b.docker_device_args(0)          # always yields some device flags
-    assert not b.verified or cls is A.NvidiaBackend
+    assert not b.verified or cls in (A.NvidiaBackend, A.IluvatarBackend)
 
 
 def test_describe_via_run(monkeypatch):
     monkeypatch.setattr(A, "_run", lambda cmd, timeout=30: NPU_INFO)
     assert A.AscendBackend().describe().name == "Ascend 910B3"
+    monkeypatch.setattr(A, "_run", lambda cmd, timeout=30: "Iluvatar TG-V300 PCIe, 147456\n" * 4)
+    m_ix = A.IluvatarBackend().describe()
+    assert (m_ix.name, m_ix.arch, m_ix.mem_gb, m_ix.count) == (
+        "Iluvatar TG-V300 PCIe", "ivcore30", 144, 4)
     monkeypatch.setattr(A, "_run", lambda cmd, timeout=30: GMI_TABLE)
     assert A.MetaxBackend().describe().count == 2
     outs = {"--showproductname": "Card series: Hygon K100\n"}
@@ -184,6 +254,8 @@ def test_detect_skips_cli_with_no_cards_and_falls_back_to_nvidia(monkeypatch):
 
 def test_detect_env_override(monkeypatch):
     _only(monkeypatch, "nvidia")
+    monkeypatch.setenv(A.ACCEL_ENV, "iluvatar")
+    assert A.detect(refresh=True).name == "iluvatar"
     monkeypatch.setenv(A.ACCEL_ENV, "metax")
     assert A.detect(refresh=True).name == "metax"
     monkeypatch.setenv(A.ACCEL_ENV, "tpu")

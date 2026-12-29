@@ -1,0 +1,4 @@
+{"uuid": "iluvatar-rmsnorm-m128-n4096", "axes": {"M": 128, "N": 4096}, "inputs": {"x": {"type": "custom"}, "weight": {"type": "custom"}}, "tolerance": {"max_atol": 1e-2, "max_rtol": 1e-2}}
+{"uuid": "iluvatar-rmsnorm-m1024-n4096", "axes": {"M": 1024, "N": 4096}, "inputs": {"x": {"type": "custom"}, "weight": {"type": "custom"}}, "tolerance": {"max_atol": 1e-2, "max_rtol": 1e-2}}
+{"uuid": "iluvatar-rmsnorm-m2048-n5120", "axes": {"M": 2048, "N": 5120}, "inputs": {"x": {"type": "custom"}, "weight": {"type": "custom"}}, "tolerance": {"max_atol": 1e-2, "max_rtol": 1e-2}}
+{"uuid": "iluvatar-rmsnorm-m4096-n8192", "axes": {"M": 4096, "N": 8192}, "inputs": {"x": {"type": "custom"}, "weight": {"type": "custom"}}, "tolerance": {"max_atol": 1e-2, "max_rtol": 1e-2}}

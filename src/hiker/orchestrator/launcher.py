@@ -129,6 +129,8 @@ class Launcher:
         HIKER_REUSE_CONTAINER set, an existing container is reused (debugging) and none is
         created.
         """
+        if os.environ.get("HIKER_NO_CONTAINER") == "1":
+            return False
         if os.environ.get("HIKER_REUSE_CONTAINER"):
             return False
         agents = self.plan.flow_cfg.get("agents") or []

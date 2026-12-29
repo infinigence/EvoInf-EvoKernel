@@ -109,6 +109,8 @@ Give each agent a unique `name` for logs and attribution (default `a0`,
 | `claude` (default) | `https://api.deepseek.com/anthropic` | `ANTHROPIC_AUTH_TOKEN` |
 | `codex` | `https://api.deepseek.com` | `OPENAI_API_KEY` |
 | `agy` | `https://generativelanguage.googleapis.com` | `GEMINI_API_KEY` |
+| `cursor` | Optional (`https://api2.cursor.sh`) | `CURSOR_API_KEY` (or local `cursor-agent` login) |
+| `trae` | Optional (local `traecli` login) | `TRAECLI_PERSONAL_ACCESS_TOKEN` (or `~/.trae/cli/auth.json`) |
 | `script` | Host-side `script` command for smoke tests | None |
 
 For Antigravity, replace the entire `flow` section of the example with this block.

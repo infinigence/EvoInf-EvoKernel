@@ -22,6 +22,7 @@ one `AccelBackend` subclass; the rest of the scheduler never calls a vendor CLI 
 | `HIKER_ACCEL` | Vendor | CLI | Visible-devices variable | Status |
 |---|---|---|---|---|
 | `nvidia` | NVIDIA | `nvidia-smi` | `CUDA_VISIBLE_DEVICES` | **verified** end to end on SM100 GPUs |
+| `iluvatar` | Iluvatar CoreX (BI150 / TG300) | `ixsmi` | `CUDA_VISIBLE_DEVICES` | **verified** end to end on BI-V150 (`ivcore11`) and TG-V300 OAM (`ivcore30`) |
 | `ascend` | Huawei Ascend NPU | `npu-smi` | `ASCEND_RT_VISIBLE_DEVICES` | static tests only |
 | `hygon` | Hygon DCU | `hy-smi` | `HIP_VISIBLE_DEVICES` | static tests only |
 | `moore` | Moore Threads | `mthreads-gmi` | `MUSA_VISIBLE_DEVICES` | static tests only |
