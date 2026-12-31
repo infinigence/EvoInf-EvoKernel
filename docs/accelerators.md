@@ -22,8 +22,8 @@ one `AccelBackend` subclass; the rest of the scheduler never calls a vendor CLI 
 | `HIKER_ACCEL` | Vendor | CLI | Visible-devices variable | Status |
 |---|---|---|---|---|
 | `nvidia` | NVIDIA | `nvidia-smi` | `CUDA_VISIBLE_DEVICES` | **verified** end to end on SM100 GPUs |
+| `hygon` | Hygon DCU | `hy-smi` | `HIP_VISIBLE_DEVICES` | **verified** on BW1101 |
 | `ascend` | Huawei Ascend NPU | `npu-smi` | `ASCEND_RT_VISIBLE_DEVICES` | **verified** on 910C ([npu_rmsnorm](../ops/Custom/npu_rmsnorm/)) |
-| `hygon` | Hygon DCU | `hy-smi` | `HIP_VISIBLE_DEVICES` | static tests only |
 | `moore` | Moore Threads | `mthreads-gmi` | `MUSA_VISIBLE_DEVICES` | static tests only |
 | `metax` | MetaX | `mx-smi` | `CUDA_VISIBLE_DEVICES` (MACA) | static tests only |
 
@@ -34,6 +34,8 @@ the Moore Threads container runtime, MetaX device nodes). The parser tests in
 the parser and Docker flags on a real machine before running an experiment. Note that
 the evaluation stack itself (SOL-ExecBench, the images in `infra/`) targets CUDA; a non-NVIDIA
 deployment also needs its own images and an evaluator that runs on that stack.
+
+For a DTK PyTorch example, see [hy_rmsnorm](../ops/Custom/hy_rmsnorm/).
 
 ## Detection
 
